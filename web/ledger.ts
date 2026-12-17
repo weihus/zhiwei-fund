@@ -1,4 +1,5 @@
-import type { NavHistory } from '../src/providers/types.ts'
+import { beijingDay } from '../src/estimate-time.ts'
+import type { FundEstimate, NavHistory } from '../src/providers/types.ts'
 
 const SHARE_SCALE = 10_000n
 const UNIT_COST_SCALE = 10_000n
@@ -218,7 +219,30 @@ function moneySummary(marketExact: bigint | null, costBasis: bigint, invested: b
   }
 }
 
-export function position(trades: readonly Trade[], nav?: NavHistory | null) {
+export type ValuationMode = 'estimate' | 'published'
+type ValuationOptions = { mode?: ValuationMode; estimate?: FundEstimate | null; today?: string }
+
+function selectValuation(trades: readonly Trade[], nav: NavHistory | null | undefined, options: ValuationOptions) {
+  const applies = (date: string) => trades.every(trade => trade.side === 'opening' || trade.unitNav === null || trade.navDate <= date)
+  const estimate = options.estimate
+  if (options.mode === 'estimate' && estimate && nav?.kind !== 'money-market-yield') {
+    const timestamp = Date.parse(estimate.estimatedAt)
+    if (Number.isFinite(timestamp)) {
+      const date = beijingDay(timestamp)
+      const price = decimal(estimate.estimatedNav)
+      if (date === (options.today ?? beijingDay(Date.now())) && price && price.numerator > 0n && applies(date)) {
+        return { source: 'estimate' as const, asOf: estimate.estimatedAt, unitNav: estimate.estimatedNav, price }
+      }
+    }
+  }
+  const latest = nav?.kind === 'nav' ? nav.items[0] : undefined
+  const price = decimal(latest?.unitNav)
+  // Opening holdings have no confirmation date. Later confirmed trades must be covered by the quote.
+  if (!latest || !latest.unitNav || !price || price.numerator <= 0n || !applies(latest.date)) return null
+  return { source: 'published' as const, asOf: latest.date, unitNav: latest.unitNav, price }
+}
+
+export function position(trades: readonly Trade[], nav?: NavHistory | null, options: ValuationOptions = {}) {
   let invested = 0n, costBasis = 0n, proceeds = 0n, shares = 0n, reserved = 0n, pending = 0
   const ordered = [...trades].sort((a, b) => {
     if (a.side === 'opening') return b.side === 'opening' ? 0 : -1
@@ -243,14 +267,11 @@ export function position(trades: readonly Trade[], nav?: NavHistory | null) {
       shares += amounts.shares
     }
   }
-  const latest = nav?.kind === 'nav' ? nav.items[0] : undefined
-  const price = decimal(latest?.unitNav)
-  // An opening balance has no confirmation date; only later NAV trades can make the quote stale.
-  const navApplies = latest && trades.every(trade => trade.side === 'opening' || trade.unitNav === null || trade.navDate <= latest.date)
-  const marketExact = shares === 0n ? 0n : price && price.numerator > 0n && navApplies
-    ? (shares * price.numerator * VALUE_SCALE) / (SHARE_SCALE * price.scale) : null
+  const valuation = shares === 0n ? null : selectValuation(trades, nav, options)
+  const price = valuation?.price
+  const marketExact = shares === 0n ? 0n : price ? (shares * price.numerator * VALUE_SCALE) / (SHARE_SCALE * price.scale) : null
   return {
-    shares, available: shares - reserved, pending, marketExact, costBasis, invested,
+    shares, available: shares - reserved, pending, marketExact, costBasis, invested, valuation,
     unitCost: shares === 0n ? null : round(costBasis * SHARE_SCALE * UNIT_COST_SCALE, VALUE_SCALE * shares),
     ...moneySummary(marketExact, costBasis, invested, proceeds),
   }
@@ -260,16 +281,17 @@ export type Position = ReturnType<typeof position>
 
 export function portfolio(positions: readonly Position[]) {
   let invested = 0n, proceeds = 0n, costBasis = 0n, marketExact = 0n, pending = 0
-  let incomplete = false
+  const pricing = { estimate: 0, published: 0, missing: 0 }
   for (const entry of positions) {
     invested += entry.invested
     proceeds += entry.proceeds
     costBasis += entry.costBasis
     pending += entry.pending
-    if (entry.marketExact === null) incomplete = true
+    if (entry.marketExact === null) pricing.missing++
     else marketExact += entry.marketExact
+    if (entry.valuation) pricing[entry.valuation.source]++
   }
-  return { pending, ...moneySummary(incomplete ? null : marketExact, costBasis, invested, proceeds) }
+  return { pending, pricing, ...moneySummary(pricing.missing > 0 ? null : marketExact, costBasis, invested, proceeds) }
 }
 
 export function formatMoney(cents: bigint | null, signed = false): string {

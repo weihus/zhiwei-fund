@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { beijingDay } from '../src/estimate-time.ts'
 import { FundRow } from './FundRow.tsx'
 import { PortfolioPanel } from './LedgerPanel.tsx'
 import { SearchPanel } from './SearchPanel.tsx'
 import { SyncPanel } from './SyncPanel.tsx'
 import { JOURNAL_KEY, ledgerLock } from './sync/storage.ts'
 import { position, settleTrades } from './ledger.ts'
-import type { Trade, TradeNav } from './ledger.ts'
+import type { Trade, TradeNav, ValuationMode } from './ledger.ts'
 import { LOADING_QUOTE, useFundQuotes, usePendingNav } from './market.ts'
 import { orderByChange } from './order.ts'
 import type { SortMode } from './order.ts'
@@ -78,6 +79,7 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
   const [groupFilter, setGroupFilter] = useState<string | null>(ALL)
   const [refresh, setRefresh] = useState(0)
   const [sort, setSort] = useState<SortMode>('custom')
+  const [valuationMode, setValuationMode] = useState<ValuationMode>('estimate')
   const [reordering, setReordering] = useState(false)
   const quotes = useFundQuotes(list?.funds ?? [], refresh)
 
@@ -143,7 +145,13 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
     if (existing) existing.push(trade)
     else fundTrades.set(trade.code, [trade])
   }
-  const positions = new Map((list?.funds ?? []).map(fund => [fund.code, position(fundTrades.get(fund.code) ?? [], quotes[fund.code]?.nav)]))
+  const today = beijingDay(Date.now())
+  const positions = new Map((list?.funds ?? []).map(fund => {
+    const quote = quotes[fund.code]
+    return [fund.code, position(fundTrades.get(fund.code) ?? [], quote?.nav, {
+      mode: valuationMode, estimate: quote?.estimate?.estimate, today,
+    })] as const
+  }))
 
   return <div className="app-shell">
     <header className="app-header">
@@ -155,7 +163,7 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
     <main>
       {notice && <p role="alert" className="notice">{notice}</p>}
       {list && <>
-        {list.trades.length > 0 && <PortfolioPanel positions={[...positions.values()]} />}
+        {list.trades.length > 0 && <PortfolioPanel positions={[...positions.values()]} mode={valuationMode} onModeChange={setValuationMode} />}
         <section className="panel watchlist" aria-labelledby="watchlist-heading">
           <div className="watchlist-head">
             <div className="watchlist-title"><h2 id="watchlist-heading">我的自选</h2><span className="muted">{visible.length} 只</span></div>

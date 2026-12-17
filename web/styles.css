@@ -130,6 +130,9 @@ h3 { font-size: 1rem; }
 .fund-position { display: none; }
 
 .portfolio-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr)); gap: 8px 16px; margin: 12px 0 8px; }
+.portfolio-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; }
+.valuation-mode { display: inline-flex; gap: 4px; }
+.valuation-mode button { padding-inline: 9px; font-size: .8rem; }
 .portfolio-values > div { min-width: 0; overflow-wrap: anywhere; }
 .portfolio-values dt { font-size: .82rem; color: var(--muted); }
 .portfolio-values dd { font-size: 1.125rem; font-weight: 700; }
@@ -143,6 +146,7 @@ h3 { font-size: 1rem; }
 .ledger-chevron { display: inline-block; margin-inline-end: 2px; }
 .ledger-toggle[aria-expanded="true"] .ledger-chevron { transform: rotate(90deg); }
 .ledger-panel { grid-column: 1 / -1; min-width: 0; background: var(--page); border-radius: 8px; padding: 10px; }
+.ledger-valuation { margin-bottom: 4px; }
 .trade-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px; margin-block: 10px; }
 .trade-form label { min-width: 0; display: grid; align-content: end; gap: 3px; font-size: .825rem; color: var(--muted); }
 .trade-form :is(input, select) { width: 100%; min-width: 0; max-width: none; font-size: 1rem; }
@@ -159,6 +163,7 @@ h3 { font-size: 1rem; }
   .app-header { margin-bottom: 9px; }
   .panel { padding: 12px 16px; margin-bottom: 10px; }
   .portfolio-values { margin: 7px 0 4px; }
+  .valuation-mode button { min-height: 32px; padding-block: 4px; }
   .watchlist-head { grid-template-columns: minmax(9rem, 1fr) minmax(14rem, 24rem) auto; }
   .list-search { grid-column: auto; grid-row: auto; }
   .watchlist-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; margin: 7px 0; }
@@ -207,6 +212,7 @@ h3 { font-size: 1rem; }
 }
 @media (min-width: 58rem) {
   .portfolio { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 24px; }
+  .portfolio-heading { flex-direction: column; align-items: flex-start; }
   .portfolio-values { margin: 0; }
   .portfolio > p { grid-column: 2; font-size: .78rem; }
 }

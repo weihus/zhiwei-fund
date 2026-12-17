@@ -89,7 +89,7 @@ export function FundRow({ fund, groups, quote, trades, position, onMove, onRemov
   const ledgerId = useId()
   const { estimate } = quote
   const ledgerSummary = trades.length > 0
-    ? `${formatShares(position.shares)} 份 · 持有收益 ${formatMoney(position.holdingProfit, true)}（${formatRate(position.holdingRate)}）${position.pending > 0 ? ` · ${position.pending} 笔待确认` : ''}`
+    ? `${formatShares(position.shares)} 份 · ${position.valuation?.source === 'estimate' ? '估算持有收益' : '持有收益'} ${formatMoney(position.holdingProfit, true)}（${formatRate(position.holdingRate)}）${position.pending > 0 ? ` · ${position.pending} 笔待确认` : ''}`
     : null
   return <li className="fund-row">
     <div className="fund-identity">

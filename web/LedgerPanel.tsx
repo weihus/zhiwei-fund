@@ -5,26 +5,40 @@ import {
   LedgerError, createOpeningHolding, createTrade, editOpeningHolding, formatMoney, formatRate,
   formatShares, formatUnitCost, portfolio, settleAmounts,
 } from './ledger.ts'
-import type { OpeningCost, OpeningHolding, Position, Trade } from './ledger.ts'
+import type { OpeningCost, OpeningHolding, Position, Trade, ValuationMode } from './ledger.ts'
 
 function profitTone(value: bigint | null): string {
   return value === null || value === 0n ? '' : value > 0n ? 'positive' : 'negative'
 }
 
-export function PortfolioPanel({ positions }: { positions: readonly Position[] }) {
+export function PortfolioPanel({ positions, mode, onModeChange }: {
+  positions: readonly Position[]; mode: ValuationMode; onModeChange: (mode: ValuationMode) => void
+}) {
   const totals = portfolio(positions)
+  const { pricing } = totals
+  const estimateMode = mode === 'estimate'
+  const marketLabel = estimateMode ? '盘中参考市值' : '已公布市值'
+  const coverage = estimateMode
+    ? `${pricing.estimate} 只按今日估算，${pricing.published} 只用已公布净值补充。`
+    : '仅按已公布净值计价，不使用盘中估算。'
   return <section className="panel portfolio" aria-labelledby="portfolio-title">
-    <h2 id="portfolio-title">我的持仓</h2>
+    <div className="portfolio-heading">
+      <h2 id="portfolio-title">我的持仓</h2>
+      <div className="valuation-mode" role="group" aria-label="持仓计价口径">
+        <button type="button" aria-pressed={estimateMode} onClick={() => onModeChange('estimate')}>今日估算</button>
+        <button type="button" aria-pressed={!estimateMode} onClick={() => onModeChange('published')}>已公布</button>
+      </div>
+    </div>
     <dl className="portfolio-values">
       <div><dt>剩余持仓成本</dt><dd>{formatMoney(totals.holdingCost)}</dd></div>
-      <div><dt>参考市值</dt><dd>{formatMoney(totals.marketValue)}</dd></div>
+      <div><dt>{marketLabel}</dt><dd>{formatMoney(totals.marketValue)}</dd></div>
       <div><dt>总持有收益</dt><dd className={profitTone(totals.holdingProfit)}>{formatMoney(totals.holdingProfit, true)}</dd></div>
       <div><dt>总持有收益率</dt><dd className={profitTone(totals.holdingRate)}>{formatRate(totals.holdingRate)}</dd></div>
     </dl>
-    <p className="muted">持有收益按最新已公布净值和剩余成本计算，不含已赎回收益。
-      {totals.profit !== totals.holdingProfit && `累计收益（含赎回）${formatMoney(totals.profit, true)}。`}</p>
+    <p className="muted">{coverage} 持有收益不含已赎回收益。
+      {totals.profit !== totals.holdingProfit && `本口径累计收益（含赎回）${formatMoney(totals.profit, true)}。`}</p>
     {totals.pending > 0 && <p className="muted">{totals.pending} 笔待确认，暂不计入以上金额。</p>}
-    {totals.marketValue === null && <p className="muted">部分持仓缺少可用净值，暂不显示市值和总收益。</p>}
+    {pricing.missing > 0 && <p className="muted">{pricing.missing} 只持仓缺少可用净值，暂不显示合计市值和收益。</p>}
   </section>
 }
 
@@ -56,6 +70,7 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
   const openingSharesRef = useRef<HTMLInputElement>(null)
   const isOpening = side === 'opening'
   const openingBlocked = isOpening && editing === null && trades.length > 0
+  const { valuation } = position
 
   function resetFields() {
     setEditing(null)
@@ -110,6 +125,10 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
   }
 
   return <section id={id} className="ledger-panel" hidden={!open} aria-label="持仓记账">
+    {position.shares > 0n && <p className="muted ledger-valuation">{valuation ? <>
+      {valuation.source === 'estimate' ? '估算市值' : '已公布市值'} {formatMoney(position.marketValue)} · 计价净值 {valuation.unitNav} ·{' '}
+      <time dateTime={valuation.asOf}>{valuation.asOf.slice(0, 16).replace('T', ' ')}</time>
+    </> : '暂无可用净值，无法计算这只基金的市值。'}</p>}
     {available || editing ? <>
       <p className="muted">可赎回 {formatShares(position.available)} 份。
         {position.shares > 0n && `单位成本 ${formatUnitCost(position.unitCost)}/份。`}这里只记录人民币交易，不会提交实际订单。</p>
