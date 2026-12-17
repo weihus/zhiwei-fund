@@ -1,6 +1,10 @@
 import type { NavHistory } from '../src/providers/types.ts'
 
 const SHARE_SCALE = 10_000n
+const UNIT_COST_SCALE = 10_000n
+// A NAV can have eight decimals and shares up to four; keep their product exact.
+const VALUE_SCALE = 1_000_000_000_000n
+const CENT_SCALE = VALUE_SCALE / 100n
 const ledgerNumber = new Intl.NumberFormat('zh-CN')
 
 export class LedgerError extends Error {}
@@ -15,7 +19,8 @@ export type TradeDraft = {
 )
 
 export type NavTrade = TradeDraft & { id: string; unitNav: string | null }
-export type OpeningHolding = { id: string; code: string; side: 'opening'; shares: string; cost: string; recordedAt: string }
+export type OpeningCost = { cost: string; unitCost?: never } | { unitCost: string; cost?: never }
+export type OpeningHolding = { id: string; code: string; side: 'opening'; shares: string; recordedAt: string } & OpeningCost
 export type Trade = NavTrade | OpeningHolding
 export type TradeNav = { code: string; navDate: string; unitNav: string }
 
@@ -40,7 +45,7 @@ function fixed(value: unknown, digits: number): bigint | null {
 }
 
 function round(n: bigint, d: bigint): bigint {
-  return (n + d / 2n) / d
+  return n < 0n ? -((-n + d / 2n) / d) : (n + d / 2n) / d
 }
 
 export function validNav(value: unknown): value is string {
@@ -76,10 +81,17 @@ function validateInput(input: TradeDraft): void {
   }
 }
 
-function openingAmounts(value: Pick<OpeningHolding, 'shares' | 'cost'>): TradeAmounts | null {
+function openingAmounts(value: { shares?: unknown; cost?: unknown; unitCost?: unknown }): TradeAmounts | null {
   const shares = fixed(value.shares, 4)
+  if (shares === null || shares === 0n) return null
+  if (value.unitCost !== undefined) {
+    const unit = fixed(value.unitCost, 4)
+    if (value.cost !== undefined || unit === null) return null
+    const basis = shares * unit * (VALUE_SCALE / (SHARE_SCALE * UNIT_COST_SCALE))
+    return { shares, basis, paid: round(basis, CENT_SCALE), proceeds: 0n }
+  }
   const cost = fixed(value.cost, 2)
-  return shares === null || shares === 0n || cost === null ? null : { shares, paid: cost, proceeds: 0n }
+  return cost === null ? null : { shares, basis: cost * CENT_SCALE, paid: cost, proceeds: 0n }
 }
 
 export function isTrade(value: unknown): value is Trade {
@@ -87,10 +99,9 @@ export function isTrade(value: unknown): value is Trade {
   const row = value as Record<string, unknown>
   if (typeof row.id !== 'string' || !row.id || typeof row.code !== 'string' || !/^\d{6}$/.test(row.code)) return false
   if (row.side === 'opening') {
-    if (typeof row.shares !== 'string' || typeof row.cost !== 'string' || typeof row.recordedAt !== 'string') return false
+    if (typeof row.recordedAt !== 'string') return false
     const at = new Date(row.recordedAt)
-    return Number.isFinite(at.getTime()) && at.toISOString() === row.recordedAt &&
-      openingAmounts({ shares: row.shares, cost: row.cost }) !== null
+    return Number.isFinite(at.getTime()) && at.toISOString() === row.recordedAt && openingAmounts(row) !== null
   }
   if (!validDate(row.navDate) || typeof row.fee !== 'string' || !(row.unitNav === null || validNav(row.unitNav))) return false
   if (row.side === 'buy') {
@@ -116,14 +127,26 @@ export function createTrade(draft: TradeDraft): NavTrade {
   return { ...draft, id: tradeId(), unitNav: null }
 }
 
-export function createOpeningHolding(code: string, shares: string, cost: string, now = Date.now()): OpeningHolding {
-  if (!/^\d{6}$/.test(code)) throw new LedgerError('基金代码无效。')
+function openingInput(shares: string, cost: OpeningCost): { shares: string } & OpeningCost {
   if ((fixed(shares, 4) ?? 0n) <= 0n) throw new LedgerError('持有份额需大于零，最多四位小数。')
-  if (fixed(cost, 2) === null) throw new LedgerError('持仓总成本需是非负金额，最多两位小数。')
-  return { id: tradeId(), code, side: 'opening', shares: shares.trim(), cost: cost.trim(), recordedAt: new Date(now).toISOString() }
+  if (typeof cost.unitCost === 'string') {
+    if (fixed(cost.unitCost, 4) === null) throw new LedgerError('单位成本需是非负金额，最多四位小数。')
+    return { shares: shares.trim(), unitCost: cost.unitCost.trim() }
+  }
+  if (fixed(cost.cost, 2) === null) throw new LedgerError('持仓总成本需是非负金额，最多两位小数。')
+  return { shares: shares.trim(), cost: cost.cost.trim() }
 }
 
-type TradeAmounts = { shares: bigint; paid: bigint; proceeds: bigint }
+export function createOpeningHolding(code: string, shares: string, cost: OpeningCost, now = Date.now()): OpeningHolding {
+  if (!/^\d{6}$/.test(code)) throw new LedgerError('基金代码无效。')
+  return { id: tradeId(), code, side: 'opening', recordedAt: new Date(now).toISOString(), ...openingInput(shares, cost) }
+}
+
+export function editOpeningHolding({ id, code, recordedAt }: OpeningHolding, shares: string, cost: OpeningCost): OpeningHolding {
+  return { id, code, side: 'opening', recordedAt, ...openingInput(shares, cost) }
+}
+
+type TradeAmounts = { shares: bigint; paid: bigint; basis: bigint; proceeds: bigint }
 
 export function settleAmounts(trade: Trade): TradeAmounts | null {
   if (trade.side === 'opening') return openingAmounts(trade)
@@ -136,13 +159,13 @@ export function settleAmounts(trade: Trade): TradeAmounts | null {
     const shares = trade.confirmedShares === null
       ? round((paid - fee) * SHARE_SCALE * nav.scale, 100n * nav.numerator)
       : fixed(trade.confirmedShares, 4)
-    return shares === null || shares === 0n ? null : { shares, paid, proceeds: 0n }
+    return shares === null || shares === 0n ? null : { shares, paid, basis: paid * CENT_SCALE, proceeds: 0n }
   }
   const shares = fixed(trade.shares, 4)
   if (shares === null || shares === 0n) return null
   const gross = round(shares * nav.numerator * 100n, SHARE_SCALE * nav.scale)
   const proceeds = trade.confirmedProceeds === null ? gross - fee : fixed(trade.confirmedProceeds, 2)
-  return proceeds === null || proceeds < 0n ? null : { shares, paid: 0n, proceeds }
+  return proceeds === null || proceeds < 0n ? null : { shares, paid: 0n, basis: 0n, proceeds }
 }
 
 export function validInventory(trades: readonly Trade[]): boolean {
@@ -182,47 +205,71 @@ export function settleTrades(trades: Trade[], values: readonly TradeNav[]): Trad
   return changed ? updated : trades
 }
 
+function moneySummary(marketExact: bigint | null, costBasis: bigint, invested: bigint, proceeds: bigint) {
+  const holdingGain = marketExact === null ? null : marketExact - costBasis
+  return {
+    paid: round(invested, CENT_SCALE),
+    proceeds,
+    marketValue: marketExact === null ? null : round(marketExact, CENT_SCALE),
+    holdingCost: round(costBasis, CENT_SCALE),
+    holdingProfit: holdingGain === null ? null : round(holdingGain, CENT_SCALE),
+    holdingRate: holdingGain === null || costBasis === 0n ? null : round(holdingGain * 10_000n, costBasis),
+    profit: marketExact === null ? null : round(marketExact + proceeds * CENT_SCALE - invested, CENT_SCALE),
+  }
+}
+
 export function position(trades: readonly Trade[], nav?: NavHistory | null) {
-  let paid = 0n, proceeds = 0n, shares = 0n, reserved = 0n, pending = 0
-  for (const trade of trades) {
+  let invested = 0n, costBasis = 0n, proceeds = 0n, shares = 0n, reserved = 0n, pending = 0
+  const ordered = [...trades].sort((a, b) => {
+    if (a.side === 'opening') return b.side === 'opening' ? 0 : -1
+    if (b.side === 'opening') return 1
+    return a.navDate.localeCompare(b.navDate)
+  })
+  for (const trade of ordered) {
     const amounts = settleAmounts(trade)
     if (!amounts) {
       pending += 1
       if (trade.side === 'sell') reserved += fixed(trade.shares, 4) ?? 0n
       continue
     }
-    paid += amounts.paid
-    proceeds += amounts.proceeds
-    shares += trade.side === 'sell' ? -amounts.shares : amounts.shares
+    if (trade.side === 'sell') {
+      // A confirmed sale removes cost at the weighted average; its proceeds are not a cost reduction.
+      if (shares > 0n) costBasis -= round(costBasis * amounts.shares, shares)
+      proceeds += amounts.proceeds
+      shares -= amounts.shares
+    } else {
+      invested += amounts.basis
+      costBasis += amounts.basis
+      shares += amounts.shares
+    }
   }
   const latest = nav?.kind === 'nav' ? nav.items[0] : undefined
   const price = decimal(latest?.unitNav)
   // An opening balance has no confirmation date; only later NAV trades can make the quote stale.
   const navApplies = latest && trades.every(trade => trade.side === 'opening' || trade.unitNav === null || trade.navDate <= latest.date)
-  const marketValue = shares === 0n ? 0n : price && price.numerator > 0n && navApplies
-    ? round(shares * price.numerator * 100n, SHARE_SCALE * price.scale) : null
+  const marketExact = shares === 0n ? 0n : price && price.numerator > 0n && navApplies
+    ? (shares * price.numerator * VALUE_SCALE) / (SHARE_SCALE * price.scale) : null
   return {
-    paid, proceeds, shares, available: shares - reserved, pending, marketValue,
-    profit: marketValue === null ? null : marketValue + proceeds - paid,
+    shares, available: shares - reserved, pending, marketExact, costBasis, invested,
+    unitCost: shares === 0n ? null : round(costBasis * SHARE_SCALE * UNIT_COST_SCALE, VALUE_SCALE * shares),
+    ...moneySummary(marketExact, costBasis, invested, proceeds),
   }
 }
 
 export type Position = ReturnType<typeof position>
 
 export function portfolio(positions: readonly Position[]) {
-  const total = { paid: 0n, proceeds: 0n, pending: 0, marketValue: 0n, profit: 0n }
+  let invested = 0n, proceeds = 0n, costBasis = 0n, marketExact = 0n, pending = 0
   let incomplete = false
   for (const entry of positions) {
-    total.paid += entry.paid
-    total.proceeds += entry.proceeds
-    total.pending += entry.pending
-    if (entry.marketValue === null || entry.profit === null) incomplete = true
-    else {
-      total.marketValue += entry.marketValue
-      total.profit += entry.profit
-    }
+    invested += entry.invested
+    proceeds += entry.proceeds
+    costBasis += entry.costBasis
+    pending += entry.pending
+    if (entry.marketExact === null) incomplete = true
+    else marketExact += entry.marketExact
   }
-  return { ...total, marketValue: incomplete ? null : total.marketValue, profit: incomplete ? null : total.profit }
+  return { pending, ...moneySummary(incomplete ? null : marketExact, costBasis, invested, proceeds) }
 }
 
 export function formatMoney(cents: bigint | null, signed = false): string {
@@ -230,6 +277,18 @@ export function formatMoney(cents: bigint | null, signed = false): string {
   const absolute = cents < 0n ? -cents : cents
   const sign = cents < 0n ? '−' : signed && cents > 0n ? '+' : ''
   return `${sign}¥${ledgerNumber.format(absolute / 100n)}.${(absolute % 100n).toString().padStart(2, '0')}`
+}
+
+export function formatUnitCost(unit: bigint | null): string {
+  if (unit === null) return '—'
+  return `¥${ledgerNumber.format(unit / UNIT_COST_SCALE)}.${(unit % UNIT_COST_SCALE).toString().padStart(4, '0')}`
+}
+
+export function formatRate(basisPoints: bigint | null): string {
+  if (basisPoints === null) return '—'
+  const absolute = basisPoints < 0n ? -basisPoints : basisPoints
+  const sign = basisPoints > 0n ? '+' : basisPoints < 0n ? '−' : ''
+  return `${sign}${ledgerNumber.format(absolute / 100n)}.${(absolute % 100n).toString().padStart(2, '0')}%`
 }
 
 export function formatShares(value: bigint): string {

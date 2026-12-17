@@ -11,7 +11,7 @@ const date = '2026-12-16'
 const today = Date.parse('2026-12-17T04:00:00Z')
 const asset = { code, name: '测试基金', type: '混合型' }
 const list = () => addFund(emptyWatchlist(), asset, null)
-const opening = () => createOpeningHolding(code, '1000', '1200', today)
+const opening = () => createOpeningHolding(code, '1000', { cost: '1200' }, today)
 const nav = navDate => ({ kind: 'nav', total: 1, items: [{ date: navDate, unitNav: '1.3500' }] })
 
 function memory(raw) {
@@ -58,8 +58,8 @@ test('the opening balance is unique and subsequent pending redemptions reserve i
   assert.equal(formatMoney(result.paid), '¥1,335.00')
   assert.equal(formatMoney(result.proceeds), '¥135.00')
   assert.equal(formatMoney(result.profit, true), '+¥150.00')
-  assert.throws(() => createOpeningHolding(code, '0', '1200', today), /份额/)
-  assert.throws(() => createOpeningHolding(code, '1000', '1.234', today), /总成本/)
+  assert.throws(() => createOpeningHolding(code, '0', { cost: '1200' }, today), /份额/)
+  assert.throws(() => createOpeningHolding(code, '1000', { cost: '1.234' }, today), /总成本/)
 })
 
 test('schema v2 migration backs up the exact input, preserves all trades, and recognizes the old sync base', async () => {

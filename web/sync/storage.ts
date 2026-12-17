@@ -39,7 +39,7 @@ export async function snapshot(storage: SyncStorage): Promise<Local> {
   let data: Watchlist | null
   try { data = raw === null ? emptyWatchlist() : decodeWatchlist(JSON.parse(raw)) }
   catch { data = null }
-  const fingerprint = data === null ? { hash: null, v2Hash: null } : await fingerprintLedger(data)
+  const fingerprint = data === null ? { hash: null, legacyHashes: [] } : await fingerprintLedger(data)
   return { raw, data, ...fingerprint }
 }
 

@@ -151,7 +151,9 @@ h3 { font-size: 1rem; }
 .trade-list { margin-top: 6px; padding: 0; list-style: none; }
 .trade-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .trade-list strong { font-size: .875rem; }
+.trade-list time { white-space: nowrap; }
 .trade-list button { flex: none; }
+.trade-actions { flex: none; justify-content: flex-end; }
 @media (min-width: 48rem) {
   .app-shell { padding-top: max(12px, env(safe-area-inset-top)); }
   .app-header { margin-bottom: 9px; }

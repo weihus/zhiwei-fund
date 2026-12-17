@@ -13,7 +13,7 @@ import type { SortMode } from './order.ts'
 import { Updates } from './Updates.tsx'
 import {
   WATCHLIST_KEY, WatchlistError, addFund, loadWatchlist, moveFund, recordTrade, removeFund, removeGroup,
-  removeTrade, reorderFund, saveWatchlist, setGroup,
+  removeTrade, reorderFund, saveWatchlist, setGroup, updateOpeningHolding,
 } from './watchlist.ts'
 import type { Group, Watchlist } from './watchlist.ts'
 
@@ -199,6 +199,7 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
               onMove={id => change(previous => moveFund(previous, fund.code, id))}
               onRemove={() => change(previous => removeFund(previous, fund.code))}
               onRecordTrade={trade => change(previous => recordTrade(previous, trade))}
+              onEditOpening={(original, replacement) => change(previous => updateOpeningHolding(previous, original, replacement))}
               onRemoveTrade={id => change(previous => removeTrade(previous, id))}
               orderControls={sort === 'custom' && reordering ? {
                 up: index > 0 ? () => change(previous => reorderFund(previous, fund.code, visible[index - 1].code)) : undefined,

@@ -2,8 +2,8 @@ import { useId, useState } from 'react'
 import { beijingDay } from '../src/estimate-time.ts'
 import type { NavHistory } from '../src/providers/types.ts'
 import { LedgerPanel } from './LedgerPanel.tsx'
-import { formatMoney, formatShares, supportsLedger } from './ledger.ts'
-import type { Position, Trade } from './ledger.ts'
+import { formatMoney, formatRate, formatShares, supportsLedger } from './ledger.ts'
+import type { OpeningHolding, Position, Trade } from './ledger.ts'
 import type { AvailableEstimate, FundQuote } from './order.ts'
 import { roundEstimateChange } from './quote-format.ts'
 import type { Group, SavedFund } from './watchlist.ts'
@@ -79,16 +79,17 @@ interface FundRowProps {
   onMove: (id: string | null) => void
   onRemove: () => void
   onRecordTrade: (trade: Trade) => Promise<boolean>
+  onEditOpening: (original: OpeningHolding, replacement: OpeningHolding) => Promise<boolean>
   onRemoveTrade: (id: string) => Promise<boolean>
   orderControls?: { up?: () => void; down?: () => void }
 }
 
-export function FundRow({ fund, groups, quote, trades, position, onMove, onRemove, onRecordTrade, onRemoveTrade, orderControls }: FundRowProps) {
+export function FundRow({ fund, groups, quote, trades, position, onMove, onRemove, onRecordTrade, onEditOpening, onRemoveTrade, orderControls }: FundRowProps) {
   const [ledgerOpen, setLedgerOpen] = useState(false)
   const ledgerId = useId()
   const { estimate } = quote
   const ledgerSummary = trades.length > 0
-    ? `${formatShares(position.shares)} 份 · 累计收益 ${formatMoney(position.profit, true)}${position.pending > 0 ? ` · ${position.pending} 笔待确认` : ''}`
+    ? `${formatShares(position.shares)} 份 · 持有收益 ${formatMoney(position.holdingProfit, true)}（${formatRate(position.holdingRate)}）${position.pending > 0 ? ` · ${position.pending} 笔待确认` : ''}`
     : null
   return <li className="fund-row">
     <div className="fund-identity">
@@ -127,6 +128,6 @@ export function FundRow({ fund, groups, quote, trades, position, onMove, onRemov
       {ledgerSummary && <span className="muted ledger-compact-summary"> · {ledgerSummary}</span>}
     </button>
     <LedgerPanel id={ledgerId} open={ledgerOpen} code={fund.code} available={supportsLedger(fund, quote.nav)}
-      trades={trades} position={position} onRecord={onRecordTrade} onRemove={onRemoveTrade} />
+      trades={trades} position={position} onRecord={onRecordTrade} onEditOpening={onEditOpening} onRemove={onRemoveTrade} />
   </li>
 }

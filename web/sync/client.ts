@@ -3,9 +3,10 @@ import type { Box } from '../../src/sync/crypto.ts'
 import { decodeWatchlist } from '../watchlist.ts'
 import type { Watchlist } from '../watchlist.ts'
 import { fingerprintLedger } from './fingerprint.ts'
+import type { LedgerFingerprint } from './fingerprint.ts'
 import type { Binding, Credentials } from './storage.ts'
 
-export type Cloud = { data: Watchlist; hash: string; v2Hash: string | null; version: number; createdAt: number; email: string | null }
+export type Cloud = LedgerFingerprint & { data: Watchlist; hash: string; version: number; createdAt: number; email: string | null }
 export type Pair = { id: string; ticket: string; key: string }
 export type Recovery = { vaultId: string; recoverToken: string; dataKey: string }
 export type Challenge = { browserToken: string; challengeId: string; expiresAt: number }

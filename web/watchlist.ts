@@ -1,9 +1,9 @@
 import type { FundSummary } from '../src/providers/types.ts'
 import { isTrade, validInventory } from './ledger.ts'
-import type { Trade } from './ledger.ts'
+import type { OpeningHolding, Trade } from './ledger.ts'
 
 export const WATCHLIST_KEY = 'zhiwei-fund:watchlist'
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 export interface Group {
   id: string
@@ -85,7 +85,7 @@ function readVersioned(value: unknown): Record<string, unknown> & { schemaVersio
 export function decodeWatchlist(value: unknown): Watchlist {
   const data = readVersioned(value)
   if (data.schemaVersion === SCHEMA_VERSION) return validate(data)
-  if (data.schemaVersion === 2) return validate({ ...data, schemaVersion: SCHEMA_VERSION })
+  if (data.schemaVersion >= 2) return validate({ ...data, schemaVersion: SCHEMA_VERSION })
   let previous: Record<string, unknown> = data
   if (data.schemaVersion === 0) {
     if (!Array.isArray(data.funds) || !data.funds.every(isFund)) {
@@ -185,6 +185,19 @@ export function recordTrade(data: Watchlist, trade: Trade): Watchlist {
   }
   const trades = [...data.trades, trade]
   if (!validInventory(trades)) throw new WatchlistError('该净值日的可赎回份额不足，待确认买入不计入可用份额。')
+  return { ...data, trades }
+}
+
+export function updateOpeningHolding(data: Watchlist, original: OpeningHolding, replacement: OpeningHolding): Watchlist {
+  const current = data.trades.find(trade => trade.id === original.id)
+  if (current?.side !== 'opening' || current.code !== original.code || current.recordedAt !== original.recordedAt ||
+      current.shares !== original.shares || current.cost !== original.cost || current.unitCost !== original.unitCost) {
+    throw new WatchlistError('期初持仓已在别处修改或删除，请重新打开后再试。')
+  }
+  if (!isTrade(replacement) || replacement.id !== current.id || replacement.code !== current.code ||
+      replacement.recordedAt !== current.recordedAt) throw new WatchlistError('期初持仓记录无效。')
+  const trades = data.trades.map(trade => trade.id === current.id ? replacement : trade)
+  if (!validInventory(trades)) throw new WatchlistError('修改后已有赎回将超过持有份额，请先核对相关赎回记录。')
   return { ...data, trades }
 }
 

@@ -1,15 +1,20 @@
 import { digest } from '../../src/sync/crypto.ts'
 import type { Watchlist } from '../watchlist.ts'
 
-export type LedgerFingerprint = { hash: string | null; v2Hash: string | null }
+export type LedgerFingerprint = { hash: string | null; legacyHashes: readonly string[] }
 
-export async function fingerprintLedger(data: Watchlist): Promise<{ hash: string; v2Hash: string | null }> {
+export async function fingerprintLedger(data: Watchlist): Promise<LedgerFingerprint & { hash: string }> {
   // A schema-only upgrade must not turn an unchanged ledger into a sync conflict.
-  const v2 = data.trades.some(trade => trade.side === 'opening') ? null : { ...data, schemaVersion: 2 }
-  const [hash, v2Hash] = await Promise.all([digest(JSON.stringify(data)), v2 && digest(JSON.stringify(v2))])
-  return { hash, v2Hash }
+  const hasOpening = data.trades.some(trade => trade.side === 'opening')
+  const hasUnitCost = data.trades.some(trade => trade.side === 'opening' && trade.unitCost !== undefined)
+  const legacyVersions = hasUnitCost ? [] : hasOpening ? [3] : [3, 2]
+  const [hash, ...legacyHashes] = await Promise.all([
+    digest(JSON.stringify(data)),
+    ...legacyVersions.map(schemaVersion => digest(JSON.stringify({ ...data, schemaVersion }))),
+  ])
+  return { hash, legacyHashes }
 }
 
 export function matchesBase(fingerprint: LedgerFingerprint, baseHash: string): boolean {
-  return fingerprint.hash === baseHash || fingerprint.v2Hash === baseHash
+  return fingerprint.hash === baseHash || fingerprint.legacyHashes.includes(baseHash)
 }

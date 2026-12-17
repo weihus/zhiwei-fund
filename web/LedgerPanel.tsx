@@ -1,8 +1,11 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { beijingDay } from '../src/estimate-time.ts'
-import { LedgerError, createOpeningHolding, createTrade, formatMoney, formatShares, portfolio, settleAmounts } from './ledger.ts'
-import type { Position, Trade } from './ledger.ts'
+import {
+  LedgerError, createOpeningHolding, createTrade, editOpeningHolding, formatMoney, formatRate,
+  formatShares, formatUnitCost, portfolio, settleAmounts,
+} from './ledger.ts'
+import type { OpeningCost, OpeningHolding, Position, Trade } from './ledger.ts'
 
 function profitTone(value: bigint | null): string {
   return value === null || value === 0n ? '' : value > 0n ? 'positive' : 'negative'
@@ -13,12 +16,13 @@ export function PortfolioPanel({ positions }: { positions: readonly Position[] }
   return <section className="panel portfolio" aria-labelledby="portfolio-title">
     <h2 id="portfolio-title">我的持仓</h2>
     <dl className="portfolio-values">
-      <div><dt>累计投入</dt><dd>{formatMoney(totals.paid)}</dd></div>
-      <div><dt>累计赎回</dt><dd>{formatMoney(totals.proceeds)}</dd></div>
+      <div><dt>剩余持仓成本</dt><dd>{formatMoney(totals.holdingCost)}</dd></div>
       <div><dt>参考市值</dt><dd>{formatMoney(totals.marketValue)}</dd></div>
-      <div><dt>累计收益</dt><dd className={profitTone(totals.profit)}>{formatMoney(totals.profit, true)}</dd></div>
+      <div><dt>总持有收益</dt><dd className={profitTone(totals.holdingProfit)}>{formatMoney(totals.holdingProfit, true)}</dd></div>
+      <div><dt>总持有收益率</dt><dd className={profitTone(totals.holdingRate)}>{formatRate(totals.holdingRate)}</dd></div>
     </dl>
-    <p className="muted">累计收益 = 参考市值 + 累计赎回到账 − 累计投入。累计投入含期初持仓总成本，市值按最新已公布净值计算，暂不计分红或份额折算。</p>
+    <p className="muted">持有收益按最新已公布净值和剩余成本计算，不含已赎回收益。
+      {totals.profit !== totals.holdingProfit && `累计收益（含赎回）${formatMoney(totals.profit, true)}。`}</p>
     {totals.pending > 0 && <p className="muted">{totals.pending} 笔待确认，暂不计入以上金额。</p>}
     {totals.marketValue === null && <p className="muted">部分持仓缺少可用净值，暂不显示市值和总收益。</p>}
   </section>
@@ -32,22 +36,44 @@ interface LedgerPanelProps {
   trades: readonly Trade[]
   position: Position
   onRecord: (trade: Trade) => Promise<boolean>
+  onEditOpening: (original: OpeningHolding, replacement: OpeningHolding) => Promise<boolean>
   onRemove: (id: string) => Promise<boolean>
 }
 
-export function LedgerPanel({ id, open, code, available, trades, position, onRecord, onRemove }: LedgerPanelProps) {
+export function LedgerPanel({ id, open, code, available, trades, position, onRecord, onEditOpening, onRemove }: LedgerPanelProps) {
   const [side, setSide] = useState<Trade['side']>('buy')
   const [navDate, setNavDate] = useState(() => beijingDay(Date.now()))
   const [quantity, setQuantity] = useState('')
   const [openingCost, setOpeningCost] = useState('')
+  const [costMode, setCostMode] = useState<'unit' | 'total'>('unit')
+  const [editing, setEditing] = useState<OpeningHolding | null>(null)
   const [fee, setFee] = useState('')
   const [override, setOverride] = useState('')
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
+  const openingSharesRef = useRef<HTMLInputElement>(null)
   const isOpening = side === 'opening'
-  const openingBlocked = isOpening && trades.length > 0
+  const openingBlocked = isOpening && editing === null && trades.length > 0
+
+  function resetFields() {
+    setEditing(null)
+    setQuantity(''); setOpeningCost(''); setCostMode('unit'); setFee(''); setOverride('')
+  }
+
+  function beginEdit(trade: OpeningHolding) {
+    setSide('opening')
+    setEditing(trade)
+    setQuantity(trade.shares)
+    setCostMode(trade.unitCost === undefined ? 'total' : 'unit')
+    setOpeningCost(trade.unitCost ?? trade.cost ?? '')
+    setFee(''); setOverride(''); setError(''); setFeedback('')
+  }
+
+  useEffect(() => {
+    if (editing) openingSharesRef.current?.focus()
+  }, [editing])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -56,22 +82,27 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
     setSaving(true)
     setError('')
     setFeedback('')
-    const base = { code, navDate, fee: fee.trim() || '0' }
     try {
-      const trade = side === 'opening' ? createOpeningHolding(code, quantity, openingCost) : createTrade(side === 'buy'
-        ? { ...base, side, paid: quantity.trim(), confirmedShares: override.trim() || null }
-        : { ...base, side, shares: quantity.trim(), confirmedProceeds: override.trim() || null })
-      if (!await onRecord(trade)) {
+      let saved: boolean
+      if (side === 'opening') {
+        const cost: OpeningCost = costMode === 'unit' ? { unitCost: openingCost } : { cost: openingCost }
+        saved = editing
+          ? await onEditOpening(editing, editOpeningHolding(editing, quantity, cost))
+          : await onRecord(createOpeningHolding(code, quantity, cost))
+      } else {
+        const base = { code, navDate, fee: fee.trim() || '0' }
+        saved = await onRecord(createTrade(side === 'buy'
+          ? { ...base, side, paid: quantity.trim(), confirmedShares: override.trim() || null }
+          : { ...base, side, shares: quantity.trim(), confirmedProceeds: override.trim() || null }))
+      }
+      if (!saved) {
         setError('未能保存记录，请查看页面提示。')
         return
       }
-      setQuantity('')
-      setOpeningCost('')
-      setFee('')
-      setOverride('')
+      resetFields()
       if (side === 'opening') {
         setSide('buy')
-        setFeedback('已录入期初持仓，份额和成本已计入持仓。')
+        setFeedback(editing ? '已修改期初持仓，并重新计算持仓成本和收益。' : '已录入期初持仓，份额和成本已计入持仓。')
       } else setFeedback('已记录。公布对应日期的净值后会同步到持仓。')
     } catch (cause) {
       setError(cause instanceof LedgerError ? cause.message : '暂时无法保存记录。')
@@ -79,14 +110,14 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
   }
 
   return <section id={id} className="ledger-panel" hidden={!open} aria-label="持仓记账">
-    {available ? <>
-      <p className="muted">可赎回 {formatShares(position.available)} 份。这里只记录人民币交易，不会提交实际订单。</p>
-      <form className="trade-form" data-ledger-draft={Boolean(quantity.trim() || openingCost.trim() || fee.trim() || override.trim())} onSubmit={submit}>
+    {available || editing ? <>
+      <p className="muted">可赎回 {formatShares(position.available)} 份。
+        {position.shares > 0n && `单位成本 ${formatUnitCost(position.unitCost)}/份。`}这里只记录人民币交易，不会提交实际订单。</p>
+      <form className="trade-form" data-ledger-draft={Boolean(editing || quantity.trim() || openingCost.trim() || fee.trim() || override.trim())} onSubmit={submit}>
         <label>类型
           <select value={side} onChange={event => {
-            const next = event.target.value as Trade['side']
-            setSide(next)
-            setQuantity(''); setOpeningCost(''); setFee(''); setOverride(''); setError(''); setFeedback('')
+            setSide(event.target.value as Trade['side'])
+            resetFields(); setError(''); setFeedback('')
           }}>
             <option value="buy">加仓（买入）</option>
             <option value="sell">减仓（赎回）</option>
@@ -95,11 +126,21 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
         </label>
         {isOpening ? <>
           <label>当前持有份额（份）
-            <input inputMode="decimal" required maxLength={18} value={quantity} disabled={openingBlocked}
+            <input ref={openingSharesRef} inputMode="decimal" required maxLength={18} value={quantity} disabled={openingBlocked}
               onChange={event => setQuantity(event.target.value)} />
           </label>
-          <label>持仓总成本（元）
-            <input inputMode="decimal" required maxLength={15} value={openingCost} disabled={openingBlocked}
+          <label>成本录入方式
+            <select value={costMode} disabled={openingBlocked} onChange={event => {
+              setCostMode(event.target.value === 'total' ? 'total' : 'unit')
+              setOpeningCost('')
+            }}>
+              <option value="unit">按单位成本</option>
+              <option value="total">按持仓总成本</option>
+            </select>
+          </label>
+          <label>{costMode === 'unit' ? '单位成本（元/份）' : '持仓总成本（元）'}
+            <input inputMode="decimal" required maxLength={costMode === 'unit' ? 17 : 15}
+              placeholder={costMode === 'unit' ? '0.0000' : '0.00'} value={openingCost} disabled={openingBlocked}
               onChange={event => setOpeningCost(event.target.value)} />
           </label>
         </> : <>
@@ -115,11 +156,15 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
           </label>
         </>}
         <button className="secondary" disabled={saving || openingBlocked}>
-          {isOpening ? '保存期初持仓' : side === 'buy' ? '记录加仓' : '记录减仓'}
+          {editing ? '保存修改' : isOpening ? '保存期初持仓' : side === 'buy' ? '记录加仓' : '记录减仓'}
         </button>
+        {editing && <button type="button" className="quiet" disabled={saving} onClick={() => {
+          setSide('buy'); resetFields(); setError(''); setFeedback('')
+        }}>取消修改</button>}
       </form>
-      {isOpening ? <p className="muted">{openingBlocked ? '这只基金已有记账记录，不能再录入期初持仓。'
-        : '填写平台已确认的份额和总成本（不是每份成本）。不计入待确认买入，也不重复录入已反映在持仓中的历史交易。'}</p>
+      {isOpening ? <p className="muted">{editing ? '正在修改原有期初持仓，不会新增一笔记录。' : openingBlocked
+        ? '这只基金已有记账记录，不能再录入期初持仓；已有期初持仓可在下方修改。'
+        : '填写平台已确认的份额及成本，不需要买入日期。不计入待确认买入，也不重复录入已反映在持仓中的历史交易。'}</p>
         : <p className="muted">确认净值日以交易回单为准，不一定是下单日。未填确认份额或到账金额时，按正式净值和手续费推算。</p>}
       {error && <p className="notice" role="alert">{error}</p>}
       <p className="live-message" role="status">{feedback}</p>
@@ -134,18 +179,23 @@ export function LedgerPanel({ id, open, code, available, trades, position, onRec
         return <li key={trade.id}>
           <div>
             <strong>{action} · {opening && '录入于 '}<time dateTime={dateTime}>{date}</time></strong>
-            {opening ? <p className="muted">{formatShares(amounts?.shares ?? 0n)} 份 · 总成本 {formatMoney(amounts?.paid ?? null)}</p>
+            {opening ? <p className="muted">{formatShares(amounts?.shares ?? 0n)} 份 · 总成本 {formatMoney(amounts?.paid ?? null)}
+              {trade.unitCost !== undefined && ` · 单位成本 ¥${trade.unitCost}/份`}</p>
               : <p className="muted">{trade.side === 'buy' ? `实付 ¥${trade.paid}` : `赎回 ${trade.shares} 份`}
                 {amounts ? (trade.side === 'buy'
                   ? ` · 入账 ${formatShares(amounts.shares)} 份` : ` · 到账 ${formatMoney(amounts.proceeds)}`)
                   : ' · 待确认'}{trade.unitNav && ` · 确认净值 ${trade.unitNav}`}</p>}
           </div>
-          <button type="button" className="quiet danger" aria-label={`删除${date}${action}记录`}
-            onClick={() => {
-              if (window.confirm(`删除 ${date} 的这笔${action}记账？这不会影响实际交易。`)) {
-                void onRemove(trade.id).then(removed => { if (!removed) setError('无法删除记录，请查看页面提示。') })
-              }
-            }}>删除</button>
+          <div className="action-row trade-actions">
+            {opening && <button type="button" className="quiet" aria-label="修改期初持仓" disabled={saving}
+              onClick={() => beginEdit(trade)}>修改</button>}
+            <button type="button" className="quiet danger" aria-label={`删除${date}${action}记录`}
+              onClick={() => {
+                if (window.confirm(`删除 ${date} 的这笔${action}记账？这不会影响实际交易。`)) {
+                  void onRemove(trade.id).then(removed => { if (!removed) setError('无法删除记录，请查看页面提示。') })
+                }
+              }}>删除</button>
+          </div>
         </li>
       })}
     </ul>}
