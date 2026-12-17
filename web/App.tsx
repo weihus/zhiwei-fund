@@ -19,6 +19,13 @@ import {
 import type { Group, Watchlist } from './watchlist.ts'
 
 const ALL = 'all'
+const FUND_VIEW_KEY = 'zhiwei-fund:list-view'
+type FundView = 'compact' | 'detailed'
+
+function initialFundView(): FundView {
+  try { return window.localStorage.getItem(FUND_VIEW_KEY) === 'detailed' ? 'detailed' : 'compact' }
+  catch { return 'compact' }
+}
 
 function storageMessage(error: unknown): string {
   return error instanceof WatchlistError ? error.message : '无法访问本地存储，请检查浏览器权限或可用空间。'
@@ -80,6 +87,8 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
   const [refresh, setRefresh] = useState(0)
   const [sort, setSort] = useState<SortMode>('custom')
   const [valuationMode, setValuationMode] = useState<ValuationMode>('estimate')
+  const [fundView, setFundView] = useState<FundView>(initialFundView)
+  const [detailOverrides, setDetailOverrides] = useState<Set<string>>(() => new Set())
   const [reordering, setReordering] = useState(false)
   const quotes = useFundQuotes(list?.funds ?? [], refresh)
 
@@ -135,6 +144,22 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
   }, [change])
   usePendingNav(list?.trades ?? [], refresh, syncTrades)
 
+  function changeFundView(next: FundView) {
+    setFundView(next)
+    setDetailOverrides(new Set())
+    try { window.localStorage.setItem(FUND_VIEW_KEY, next) }
+    catch { /* Still switch views when browser storage is unavailable. */ }
+  }
+
+  function toggleFundDetails(code: string) {
+    setDetailOverrides(previous => {
+      const next = new Set(previous)
+      if (next.has(code)) next.delete(code)
+      else next.add(code)
+      return next
+    })
+  }
+
   const selectedGroup = list?.groups.find(group => group.id === groupFilter)
   const filter = groupFilter === null ? null : selectedGroup?.id ?? ALL
   const inGroup = list?.funds.filter(fund => filter === ALL || fund.groupId === filter) ?? []
@@ -166,7 +191,13 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
         {list.trades.length > 0 && <PortfolioPanel positions={[...positions.values()]} mode={valuationMode} onModeChange={setValuationMode} />}
         <section className="panel watchlist" aria-labelledby="watchlist-heading">
           <div className="watchlist-head">
-            <div className="watchlist-title"><h2 id="watchlist-heading">我的自选</h2><span className="muted">{visible.length} 只</span></div>
+            <div className="watchlist-title">
+              <h2 id="watchlist-heading">我的自选</h2><span className="muted">{visible.length} 只</span>
+              {list.funds.length > 0 && <div className="valuation-mode fund-view-switch" role="group" aria-label="基金列表视图">
+                <button type="button" aria-pressed={fundView === 'compact'} onClick={() => changeFundView('compact')}>精简</button>
+                <button type="button" aria-pressed={fundView === 'detailed'} onClick={() => changeFundView('detailed')}>详细</button>
+              </div>}
+            </div>
             <SearchPanel groupName={selectedGroup?.name ?? '未分组'} codes={new Set(list.funds.map(fund => fund.code))}
               onAdd={fund => change(previous => addFund(previous, fund, selectedGroup?.id ?? null))} />
             <button type="button" className="secondary quote-refresh" disabled={list.funds.length === 0}
@@ -204,6 +235,8 @@ export function App({ initialPair = '' }: { initialPair?: string }) {
             {visible.map((fund, index) => <FundRow key={fund.code} fund={fund} groups={list.groups}
               quote={quotes[fund.code] ?? LOADING_QUOTE} trades={fundTrades.get(fund.code) ?? []}
               position={positions.get(fund.code) ?? position([])}
+              detailsOpen={(fundView === 'detailed') !== detailOverrides.has(fund.code)}
+              onToggleDetails={() => toggleFundDetails(fund.code)} preferPublishedChange={sort.startsWith('nav-')}
               onMove={id => change(previous => moveFund(previous, fund.code, id))}
               onRemove={() => change(previous => removeFund(previous, fund.code))}
               onRecordTrade={trade => change(previous => recordTrade(previous, trade))}
