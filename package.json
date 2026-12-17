@@ -1,0 +1,35 @@
+{
+  "name": "zhiwei-fund",
+  "version": "0.4.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "wrangler dev",
+    "build": "vite build",
+    "preview": "wrangler dev --config wrangler.app.jsonc",
+    "sync:migrate:local": "wrangler d1 migrations apply SYNC_DB --local --config wrangler.sync.local.jsonc",
+    "preview:sync": "wrangler dev --local --config wrangler.sync.local.jsonc",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.app.json",
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "deploy:app": "npm run build && node scripts/deploy-app.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "workbox-window": "7.4.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "vite-plugin-pwa": "2.0.0",
+    "wrangler": "4.173.1"
+  }
+}
