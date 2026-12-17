@@ -5,6 +5,7 @@ import { LedgerPanel } from './LedgerPanel.tsx'
 import { formatMoney, formatShares, supportsLedger } from './ledger.ts'
 import type { Position, Trade } from './ledger.ts'
 import type { AvailableEstimate, FundQuote } from './order.ts'
+import { roundEstimateChange } from './quote-format.ts'
 import type { Group, SavedFund } from './watchlist.ts'
 
 function percent(value: string | null, signed = false): string {
@@ -47,7 +48,7 @@ function NavSnapshot({ label, valueLabel, value, change, at, source }: NavSnapsh
 function EstimateMetrics({ result }: { result: AvailableEstimate }) {
   const { source, estimate: { estimatedAt, estimatedNav, changePercent } } = result
   if (estimatedAt.slice(0, 10) !== beijingDay(Date.now())) return null
-  return <NavSnapshot label="今日估算" valueLabel="估算净值" value={estimatedNav} change={changePercent}
+  return <NavSnapshot label="今日估算" valueLabel="估算净值" value={estimatedNav} change={roundEstimateChange(changePercent)}
     at={estimatedAt} source={estimateSources[source] ?? source} />
 }
 
