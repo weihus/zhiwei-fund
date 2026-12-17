@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { beijingDay } from '../src/estimate-time.ts'
 import { getLatestEstimate, getLatestNav, getNavAtDate } from './api.ts'
-import { validNav } from './ledger.ts'
+import { isPendingNavTrade, validNav } from './ledger.ts'
 import type { Trade, TradeNav } from './ledger.ts'
 import type { FundQuote, Quotes } from './order.ts'
 
@@ -43,7 +43,7 @@ export function useFundQuotes(funds: readonly { code: string }[], refresh: numbe
 
 export function usePendingNav(trades: readonly Trade[], refresh: number, onData: (nav: TradeNav[]) => void) {
   const today = beijingDay(Date.now())
-  const keys = [...new Set(trades.filter(trade => trade.unitNav === null && trade.navDate <= today)
+  const keys = [...new Set(trades.filter(isPendingNavTrade).filter(trade => trade.navDate <= today)
     .map(trade => `${trade.code}:${trade.navDate}`))].sort().join(',')
 
   useEffect(() => {

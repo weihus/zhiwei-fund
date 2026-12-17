@@ -4,6 +4,7 @@ import { decodeWatchlist, WATCHLIST_KEY } from '../watchlist.ts'
 import type { Watchlist } from '../watchlist.ts'
 import { api, createPair, getCloud, makeBackup, openBackup, parseRecovery, readPair, redeemPair, SyncApiError } from './client.ts'
 import type { Capabilities, Challenge, Cloud, Recovery } from './client.ts'
+import { fingerprintLedger, matchesBase } from './fingerprint.ts'
 import { BINDING_KEY, JOURNAL_KEY, empty, ledgerLock, localBackup, readBinding, replaceSnapshot, sameBinding, snapshot, storeBinding, supportsSync } from './storage.ts'
 import type { Binding, Credentials, Local } from './storage.ts'
 
@@ -152,13 +153,13 @@ export function useVaultSync(list: Watchlist | null, onLedger: (value: Watchlist
       const target = asBinding(linked!, remote)
       if (remote.hash === current.local.hash) {
         await persistBinding(current, target)
-      } else if (current.local.hash === linked!.baseHash && remote.version > linked!.version) {
+      } else if (matchesBase(current.local, linked!.baseHash) && remote.version > linked!.version) {
         if (document.querySelector('[data-ledger-draft="true"]')) {
           setNotice('云端有新版本，等本机录入保存或清空后再核对同步。')
           return
         }
         await apply(current, remote.data, target, false)
-      } else if (remote.version === linked!.version && remote.hash === linked!.baseHash && allowPush) {
+      } else if (remote.version === linked!.version && matchesBase(remote, linked!.baseHash) && allowPush) {
         const box = await seal(linked!.dataKey, snapshotContext(linked!.vaultId, remote.version + 1), current.local.data)
         if (!isBox(box)) throw new Error('账本太大，暂不能同步。请保留加密备份。')
         await ledgerLock(() => {
@@ -209,7 +210,7 @@ export function useVaultSync(list: Watchlist | null, onLedger: (value: Watchlist
   useEffect(() => {
     if (!binding || !list) { setPending(false); return }
     let active = true
-    void digest(JSON.stringify(list)).then(hash => { if (active) setPending(hash !== binding.baseHash) })
+    void fingerprintLedger(list).then(fingerprint => { if (active) setPending(!matchesBase(fingerprint, binding.baseHash)) })
     return () => { active = false }
   }, [list, binding])
 

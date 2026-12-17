@@ -2,9 +2,10 @@ import { backupContext, digest, isBox, isKey, object, open, pairContext, randomK
 import type { Box } from '../../src/sync/crypto.ts'
 import { decodeWatchlist } from '../watchlist.ts'
 import type { Watchlist } from '../watchlist.ts'
+import { fingerprintLedger } from './fingerprint.ts'
 import type { Binding, Credentials } from './storage.ts'
 
-export type Cloud = { data: Watchlist; hash: string; version: number; createdAt: number; email: string | null }
+export type Cloud = { data: Watchlist; hash: string; v2Hash: string | null; version: number; createdAt: number; email: string | null }
 export type Pair = { id: string; ticket: string; key: string }
 export type Recovery = { vaultId: string; recoverToken: string; dataKey: string }
 export type Challenge = { browserToken: string; challengeId: string; expiresAt: number }
@@ -98,7 +99,7 @@ export async function getCloud(creds: Credentials, version?: number): Promise<Cl
   const payload = await open(creds.dataKey, snapshotContext(creds.vaultId, result.version), result.box)
     .catch(() => { throw new Error('无法解密云端账本，原有本地数据已保留。') })
   const data = decodeWatchlist(payload)
-  return { data, hash: await digest(JSON.stringify(data)), version: result.version, createdAt: result.createdAt,
+  return { data, ...await fingerprintLedger(data), version: result.version, createdAt: result.createdAt,
     email: typeof result.email === 'string' ? result.email : null }
 }
 

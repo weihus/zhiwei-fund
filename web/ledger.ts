@@ -14,8 +14,14 @@ export type TradeDraft = {
   | { side: 'sell'; shares: string; confirmedProceeds: string | null }
 )
 
-export type Trade = TradeDraft & { id: string; unitNav: string | null }
+export type NavTrade = TradeDraft & { id: string; unitNav: string | null }
+export type OpeningHolding = { id: string; code: string; side: 'opening'; shares: string; cost: string; recordedAt: string }
+export type Trade = NavTrade | OpeningHolding
 export type TradeNav = { code: string; navDate: string; unitNav: string }
+
+export function isPendingNavTrade(trade: Trade): trade is NavTrade & { unitNav: null } {
+  return trade.side !== 'opening' && trade.unitNav === null
+}
 
 type Decimal = { numerator: bigint; scale: bigint }
 
@@ -70,18 +76,29 @@ function validateInput(input: TradeDraft): void {
   }
 }
 
+function openingAmounts(value: Pick<OpeningHolding, 'shares' | 'cost'>): TradeAmounts | null {
+  const shares = fixed(value.shares, 4)
+  const cost = fixed(value.cost, 2)
+  return shares === null || shares === 0n || cost === null ? null : { shares, paid: cost, proceeds: 0n }
+}
+
 export function isTrade(value: unknown): value is Trade {
   if (value === null || typeof value !== 'object') return false
   const row = value as Record<string, unknown>
-  if (typeof row.id !== 'string' || !row.id || typeof row.code !== 'string' ||
-      !validDate(row.navDate) || typeof row.fee !== 'string' ||
-      !(row.unitNav === null || validNav(row.unitNav))) return false
+  if (typeof row.id !== 'string' || !row.id || typeof row.code !== 'string' || !/^\d{6}$/.test(row.code)) return false
+  if (row.side === 'opening') {
+    if (typeof row.shares !== 'string' || typeof row.cost !== 'string' || typeof row.recordedAt !== 'string') return false
+    const at = new Date(row.recordedAt)
+    return Number.isFinite(at.getTime()) && at.toISOString() === row.recordedAt &&
+      openingAmounts({ shares: row.shares, cost: row.cost }) !== null
+  }
+  if (!validDate(row.navDate) || typeof row.fee !== 'string' || !(row.unitNav === null || validNav(row.unitNav))) return false
   if (row.side === 'buy') {
     if (typeof row.paid !== 'string' || !(row.confirmedShares === null || typeof row.confirmedShares === 'string')) return false
   } else if (row.side === 'sell') {
     if (typeof row.shares !== 'string' || !(row.confirmedProceeds === null || typeof row.confirmedProceeds === 'string')) return false
   } else return false
-  const trade = value as Trade
+  const trade = value as NavTrade
   try {
     validateInput(trade)
     return trade.unitNav === null || settleAmounts(trade) !== null
@@ -90,15 +107,26 @@ export function isTrade(value: unknown): value is Trade {
   }
 }
 
-export function createTrade(draft: TradeDraft): Trade {
+function tradeId(): string {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(36)).join('-')
+}
+
+export function createTrade(draft: TradeDraft): NavTrade {
   validateInput(draft)
-  const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(36)).join('-')
-  return { ...draft, id, unitNav: null }
+  return { ...draft, id: tradeId(), unitNav: null }
+}
+
+export function createOpeningHolding(code: string, shares: string, cost: string, now = Date.now()): OpeningHolding {
+  if (!/^\d{6}$/.test(code)) throw new LedgerError('基金代码无效。')
+  if ((fixed(shares, 4) ?? 0n) <= 0n) throw new LedgerError('持有份额需大于零，最多四位小数。')
+  if (fixed(cost, 2) === null) throw new LedgerError('持仓总成本需是非负金额，最多两位小数。')
+  return { id: tradeId(), code, side: 'opening', shares: shares.trim(), cost: cost.trim(), recordedAt: new Date(now).toISOString() }
 }
 
 type TradeAmounts = { shares: bigint; paid: bigint; proceeds: bigint }
 
 export function settleAmounts(trade: Trade): TradeAmounts | null {
+  if (trade.side === 'opening') return openingAmounts(trade)
   const nav = decimal(trade.unitNav)
   const fee = fixed(trade.fee, 2)
   if (!nav || nav.numerator === 0n || fee === null) return null
@@ -119,7 +147,17 @@ export function settleAmounts(trade: Trade): TradeAmounts | null {
 
 export function validInventory(trades: readonly Trade[]): boolean {
   const available = new Map<string, bigint>()
-  for (const trade of [...trades].sort((a, b) => a.navDate.localeCompare(b.navDate))) {
+  const dated: NavTrade[] = []
+  const seen = new Set<string>()
+  for (const trade of trades) {
+    if (trade.side === 'opening') {
+      const amounts = openingAmounts(trade)
+      if (!amounts || seen.has(trade.code)) return false
+      available.set(trade.code, amounts.shares)
+    } else dated.push(trade)
+    seen.add(trade.code)
+  }
+  for (const trade of dated.sort((a, b) => a.navDate.localeCompare(b.navDate))) {
     const previous = available.get(trade.code) ?? 0n
     const next = trade.side === 'buy' ? previous + (settleAmounts(trade)?.shares ?? 0n)
       : previous - (fixed(trade.shares, 4) ?? 0n)
@@ -133,7 +171,7 @@ export function settleTrades(trades: Trade[], values: readonly TradeNav[]): Trad
   const byDate = new Map(values.map(value => [`${value.code}:${value.navDate}`, value.unitNav]))
   let changed = false
   const updated = trades.map(trade => {
-    if (trade.unitNav !== null) return trade
+    if (!isPendingNavTrade(trade)) return trade
     const unitNav = byDate.get(`${trade.code}:${trade.navDate}`)
     if (!validNav(unitNav)) return trade
     const resolved = { ...trade, unitNav }
@@ -155,12 +193,12 @@ export function position(trades: readonly Trade[], nav?: NavHistory | null) {
     }
     paid += amounts.paid
     proceeds += amounts.proceeds
-    shares += trade.side === 'buy' ? amounts.shares : -amounts.shares
+    shares += trade.side === 'sell' ? -amounts.shares : amounts.shares
   }
   const latest = nav?.kind === 'nav' ? nav.items[0] : undefined
   const price = decimal(latest?.unitNav)
-  // Do not price newly settled shares with a quote from before their confirmation date.
-  const navApplies = latest && trades.every(trade => trade.unitNav === null || trade.navDate <= latest.date)
+  // An opening balance has no confirmation date; only later NAV trades can make the quote stale.
+  const navApplies = latest && trades.every(trade => trade.side === 'opening' || trade.unitNav === null || trade.navDate <= latest.date)
   const marketValue = shares === 0n ? 0n : price && price.numerator > 0n && navApplies
     ? round(shares * price.numerator * 100n, SHARE_SCALE * price.scale) : null
   return {

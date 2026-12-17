@@ -3,7 +3,7 @@ import { isTrade, validInventory } from './ledger.ts'
 import type { Trade } from './ledger.ts'
 
 export const WATCHLIST_KEY = 'zhiwei-fund:watchlist'
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export interface Group {
   id: string
@@ -85,6 +85,7 @@ function readVersioned(value: unknown): Record<string, unknown> & { schemaVersio
 export function decodeWatchlist(value: unknown): Watchlist {
   const data = readVersioned(value)
   if (data.schemaVersion === SCHEMA_VERSION) return validate(data)
+  if (data.schemaVersion === 2) return validate({ ...data, schemaVersion: SCHEMA_VERSION })
   let previous: Record<string, unknown> = data
   if (data.schemaVersion === 0) {
     if (!Array.isArray(data.funds) || !data.funds.every(isFund)) {
@@ -179,6 +180,9 @@ export function removeFund(data: Watchlist, code: string): Watchlist {
 
 export function recordTrade(data: Watchlist, trade: Trade): Watchlist {
   if (!data.funds.some(fund => fund.code === trade.code)) throw new WatchlistError('请先把基金加入自选。')
+  if (trade.side === 'opening' && data.trades.some(entry => entry.code === trade.code)) {
+    throw new WatchlistError('这只基金已有记账记录，不能再录入期初持仓。')
+  }
   const trades = [...data.trades, trade]
   if (!validInventory(trades)) throw new WatchlistError('该净值日的可赎回份额不足，待确认买入不计入可用份额。')
   return { ...data, trades }

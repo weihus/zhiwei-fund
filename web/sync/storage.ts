@@ -1,6 +1,8 @@
-import { digest, isKey, object } from '../../src/sync/crypto.ts'
+import { isKey, object } from '../../src/sync/crypto.ts'
 import { decodeWatchlist, emptyWatchlist, saveWatchlist, WATCHLIST_KEY } from '../watchlist.ts'
 import type { Watchlist } from '../watchlist.ts'
+import { fingerprintLedger } from './fingerprint.ts'
+import type { LedgerFingerprint } from './fingerprint.ts'
 
 export const BINDING_KEY = 'zhiwei-fund:sync:v1'
 export const JOURNAL_KEY = 'zhiwei-fund:sync:restore-pending'
@@ -8,7 +10,7 @@ const BACKUP_KEY = 'zhiwei-fund:watchlist:sync-backup'
 
 export type Credentials = { vaultId: string; deviceToken: string; dataKey: string }
 export type Binding = Credentials & { v: 1; version: number; baseHash: string; lastSynced: number; email: string | null }
-export type Local = { raw: string | null; data: Watchlist | null; hash: string | null }
+export type Local = { raw: string | null; data: Watchlist | null } & LedgerFingerprint
 export type SyncStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export function supportsSync(): boolean {
@@ -37,7 +39,8 @@ export async function snapshot(storage: SyncStorage): Promise<Local> {
   let data: Watchlist | null
   try { data = raw === null ? emptyWatchlist() : decodeWatchlist(JSON.parse(raw)) }
   catch { data = null }
-  return { raw, data, hash: data === null ? null : await digest(JSON.stringify(data)) }
+  const fingerprint = data === null ? { hash: null, v2Hash: null } : await fingerprintLedger(data)
+  return { raw, data, ...fingerprint }
 }
 
 export function empty(data: Watchlist | null): boolean {

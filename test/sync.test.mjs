@@ -6,11 +6,11 @@ import { digest, open, pairContext, randomKey, seal, snapshotContext } from '../
 import { createSyncHandler } from '../src/sync/index.ts'
 import { makeBackup, makeRecovery, openBackup, parseRecovery, readPair, recoveryCode } from '../web/sync/client.ts'
 import { BINDING_KEY, JOURNAL_KEY, localBackup, replaceSnapshot } from '../web/sync/storage.ts'
-import { loadWatchlist, WATCHLIST_KEY } from '../web/watchlist.ts'
+import { loadWatchlist, SCHEMA_VERSION, WATCHLIST_KEY } from '../web/watchlist.ts'
 
 const now = Date.parse('2026-12-16T04:00:00Z')
 const saved = {
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   groups: [{ id: 'hold', name: '自选' }],
   funds: [{ code: '000001', name: '合成基金 A', type: null, groupId: 'hold' }],
   trades: [
